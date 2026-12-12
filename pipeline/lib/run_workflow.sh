@@ -10,7 +10,8 @@
 
 set -o pipefail
 
-cd "$(dirname "$0")/.."
+# The runtime lives under pipeline/, so the repo root is two levels up.
+cd "$(dirname "$0")/../.."
 
 export PATH="$PATH:/usr/local/bin/"
 
