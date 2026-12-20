@@ -10,9 +10,14 @@
 //   <project>/logs/<date>/<target>.log     per-target stdout/stderr
 //   <project>/logs/<date>/attempt-NN.log   make's own output per attempt
 
+// The default project must match build_site.sh and nightly.yml (PROJECT_DIR):
+// "." would resolve logsRoot to .././logs/, which exists nowhere, and the
+// picker would then propagate it to every dashboard link.
+const DEFAULT_PROJECT = "pipeline/examples/github-health";
+
 export function params() {
   const q = new URLSearchParams(location.search);
-  const project = (q.get("project") || ".").replace(/\/+$/, "");
+  const project = (q.get("project") || DEFAULT_PROJECT).replace(/\/+$/, "");
   const date = q.get("date") || localToday();
   return { project, date, dateExplicit: q.has("date") };
 }
