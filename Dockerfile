@@ -22,7 +22,7 @@ RUN make --version | head -1
 # Install Python dependencies.
 COPY pyproject.toml /app/pyproject.toml
 WORKDIR /app
-RUN pip install --no-cache-dir -e ".[duckdb]" || pip install --no-cache-dir "dlt[duckdb]" "dlt-ops" "sqlmesh[duckdb]" "duckdb>=1.2.0,<1.3.0"
+RUN pip install --no-cache-dir -e . || pip install --no-cache-dir "dlt[duckdb]" "dlt-ops" "sqlmesh[duckdb]" "duckdb>=1.2.0,<1.3.0"
 
 # Copy the project.
 COPY . /app

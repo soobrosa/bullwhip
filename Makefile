@@ -2,8 +2,8 @@
 
 .PHONY: test test-unit test-integration clean install mcp serve
 
-# Run all tests.
-test: test-unit test-integration
+# Run all tests (tests/run.sh runs pytest plus makefile and DAG checks).
+test: test-integration
 
 test-unit:
 	python -m pytest tests/ -v

@@ -23,7 +23,8 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { readFileSync, existsSync, readdirSync, statSync } from "fs";
-import { join, resolve } from "path";
+import { dirname, join, resolve } from "path";
+import { fileURLToPath } from "url";
 import {
   parseTimingLog,
   reduceToTargets,
@@ -43,8 +44,22 @@ interface LedgerJson {
   errors: string[];
 }
 
-// Resolve the project root from BULLWHIP_PROJECT_DIR or cwd.
-const PROJECT_ROOT = process.env.BULLWHIP_PROJECT_DIR || process.cwd();
+// Resolve the project root: explicit BULLWHIP_PROJECT_DIR (relative to the repo
+// root or absolute), else cwd if it holds logs/, else the default example.
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+function resolveProjectRoot(): string {
+  const configured = process.env.BULLWHIP_PROJECT_DIR;
+  if (configured) {
+    return resolve(REPO_ROOT, configured);
+  }
+  if (existsSync(join(process.cwd(), "logs"))) {
+    return process.cwd();
+  }
+  return resolve(REPO_ROOT, "pipeline/examples/github-health");
+}
+
+const PROJECT_ROOT = resolveProjectRoot();
 
 function todayStr(): string {
   const date = new Date();
@@ -53,7 +68,11 @@ function todayStr(): string {
 }
 
 function getLogDir(date?: string): string {
-  return join(PROJECT_ROOT, "logs", date || todayStr());
+  const targetDate = date || todayStr();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    throw new Error(`Invalid date '${targetDate}': expected YYYY-MM-DD.`);
+  }
+  return join(PROJECT_ROOT, "logs", targetDate);
 }
 
 function readJsonFile<T>(path: string): T | null {
@@ -319,31 +338,35 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
   let result: string;
 
-  switch (name) {
-    case "night_status":
-      result = nightStatus(date);
-      break;
-    case "night_stats":
-      result = nightStats(date);
-      break;
-    case "list_targets":
-      result = listTargets(date);
-      break;
-    case "night_summary":
-      result = nightSummary(date);
-      break;
-    case "get_target_log":
-      result = getTargetLog(
-        (args as any).target as string,
-        date,
-        (args as any)?.lines as number | undefined
-      );
-      break;
-    case "explain_critical_path":
-      result = explainCriticalPath(date);
-      break;
-    default:
-      result = JSON.stringify({ error: `Unknown tool: ${name}` });
+  try {
+    switch (name) {
+      case "night_status":
+        result = nightStatus(date);
+        break;
+      case "night_stats":
+        result = nightStats(date);
+        break;
+      case "list_targets":
+        result = listTargets(date);
+        break;
+      case "night_summary":
+        result = nightSummary(date);
+        break;
+      case "get_target_log":
+        result = getTargetLog(
+          (args as any).target as string,
+          date,
+          (args as any)?.lines as number | undefined
+        );
+        break;
+      case "explain_critical_path":
+        result = explainCriticalPath(date);
+        break;
+      default:
+        result = JSON.stringify({ error: `Unknown tool: ${name}` });
+    }
+  } catch (err) {
+    result = JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
   }
 
   return {

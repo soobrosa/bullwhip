@@ -117,3 +117,17 @@ def test_daily_rejects_invalid_date(value, monkeypatch, capsys):
         cli.main()
     assert error.value.code == 2
     assert "date must be YYYY-MM-DD" in capsys.readouterr().err
+
+
+def test_fetch_snapshot_handles_network_error(monkeypatch):
+    def fail_urlopen(*args, **kwargs):
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr(daily, "urlopen", fail_urlopen)
+    with pytest.raises(ValueError, match="could not fetch the daily snapshot"):
+        daily.fetch_snapshot()
+
+
+def test_export_snapshot_missing_warehouse_fails(tmp_path):
+    with pytest.raises(ValueError, match="cannot read trending rankings"):
+        daily.export_snapshot(tmp_path / "missing.duckdb", "2026-11-26", tmp_path / "out.json")

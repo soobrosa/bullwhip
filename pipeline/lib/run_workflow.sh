@@ -178,7 +178,7 @@ if [ "$ATTEMPT_COUNT" -ge "$BULLWHIP_MAX_ATTEMPTS" ]; then
     fi
 
     # Test attempt log sizes.
-    python3 "$BULLWHIP_ROOT/tests/attempt_log_sizes.py"
+    python3 "$BULLWHIP_ROOT/tests/attempt_log_sizes.py" -d "$DATE"
     if [ $? -gt 0 ]; then
         ls -l "logs/${DATE}/"
         exit 1

@@ -137,7 +137,7 @@ python -m http.server 8765 -d .
 The dashboards all read the same files under `pipeline/examples/github-health/logs/<date>/`
 and take `?project=pipeline/examples/github-health&date=<date>`:
 - **A (Flask port)** — command Gantt, log debugging with expandable per-target logs
-- **B (Plot + ELK)** — chart Gantt plus the make DAG (currently broken: its chart libraries fail to load)
+- **B (Plot + ELK)** — chart Gantt plus the make DAG (CDN exports updated; on-page layout not yet visually confirmed)
 - **C (outcome ledger)** — make exits side by side with the dlt-ops runs ledger and warehouse row counts
 - **D (monochrome)** — progress, NOW line, vitals, activity feed, log tree + preview
 - **E / F (monochrome Gantt + log debugging)** — A's two views in D's language; F is E with
@@ -198,14 +198,14 @@ What differs from cron, and why:
 | | cron | Action |
 |---|---|---|
 | Retries | one attempt per 30-min tick, up to 23 | three attempts a minute apart inside one job (`BULLWHIP_FAIL_FAST=1`, `BULLWHIP_MAX_ATTEMPTS=2`) |
-| State between nights | the filesystem | `actions/cache`: `warehouse.duckdb`, `.dlt-data/` (dlt pipeline state, via `DLT_DATA_DIR`), `pipeline/examples/github-health/logs/` |
+| State between nights | the filesystem | `actions/cache`: `.dlt-data/` (dlt pipeline state, via `DLT_DATA_DIR`) and `pipeline/examples/github-health/logs/`; `warehouse.duckdb` is rebuilt from `pipeline/data/*.parquet` on every run |
 | Secrets | `.dlt/secrets.toml` | env vars `DESTINATION__DUCKDB__CREDENTIALS`, `SOURCES__GITHUB_HEALTH__CREDENTIALS__TOKEN=${{ secrets.GITHUB_TOKEN }}` |
 | Output | files on the box | job summary (`status.json`, ledger, `make query`), a 30-day logs artifact, and the Pages site |
 
 The cache is best effort: GitHub evicts entries unused for 7 days, and a
-missed week means the next night starts from an empty warehouse (the raw tables
-reload; `star_growth` history restarts). If that matters, add a step that
-pushes `warehouse.duckdb` somewhere durable.
+missed week means a cold dlt state and a restarted log history (the
+warehouse itself still restores from `pipeline/data/*.parquet` and SQLMesh
+re-materialises its models from the restored tables).
 
 "Run workflow" in the Actions tab takes two inputs: `fixture` (use inline
 data, no API calls) and `date` (run as a past night, like `BULLWHIP_DATE`).
@@ -213,13 +213,13 @@ data, no API calls) and `date` (run as a past night, like `BULLWHIP_DATE`).
 `web/build_site.sh` is what assembles the Pages site (`web/` plus the
 project's `logs/`); run it locally to see exactly what gets published.
 
-## Step 8: Query via MCP (not yet exercised)
+## Step 8: Query via MCP
 
 `mcp/` contains a TypeScript stdio MCP server with six read-only tools
 (`night_status`, `night_stats`, `list_targets`, `night_summary`, `get_target_log`,
-`explain_critical_path`) that read the same artifacts as the dashboards. It has
-not been built or run against this example yet; treat it as a sketch until it
-has.
+`explain_critical_path`) that read the same artifacts as the dashboards. It
+defaults to `pipeline/examples/github-health` (or set `BULLWHIP_PROJECT_DIR`
+to point at another project).
 
 `night_status` mirrors `logs/<date>/status.json` and adds heartbeat age and
 liveness. `night_stats` mirrors `logs/<date>/ledger.json`. `night_summary`
@@ -246,6 +246,7 @@ GitHub API (or fixture)
     ▼
 dlt-ops pipeline run          ← assertions, quarantine, runs ledger
     │
+    ├─ trending_repos table   ← daily github.com/trending snapshot
     ├─ repos_metadata table   ← stars, forks, issues, topics
     ├─ contributors table     ← login, contributions per repo
     ├─ releases table         ← tag_name, published_at
@@ -256,7 +257,8 @@ sqlmesh plan --auto-apply     ← transforms (physical tables in sqlmesh__my_db,
     │                            views in my_db pointing at them)
     ├─ github_repos    FULL                       ← staging with derived columns
     ├─ github_health   FULL                       ← bus factor, health_status, latest release
-    └─ star_growth     INCREMENTAL_BY_UNIQUE_KEY  ← daily delta, weekly growth %
+    ├─ star_growth     INCREMENTAL_BY_UNIQUE_KEY  ← daily delta, weekly growth %
+    └─ trending_moves  INCREMENTAL_BY_UNIQUE_KEY  ← daily rank movement + drop-offs
     │
     ▼
 DuckDB warehouse.duckdb       ← one file: raw tables, models, and two of the ledgers
@@ -285,7 +287,8 @@ Three things make can't express, adopted at the make layer:
 
 2. **Content-hash cache keys** — `pipeline/lib/fingerprint.py` SHA-256s the recipe +
    content deps so re-running with edited logic doesn't no-op against yesterday's
-   marker. (Available in `boilerplate.mk`; this example does not use it yet.)
+   marker. `pipeline/examples/github-health/makefile` uses it on `backup::` so
+   retries with an unchanged warehouse skip re-exporting Parquet.
 
 3. **The outcome record** — `pipeline/lib/run_ledger.py`: a green marker proves a command
    exited 0, not that rows arrived. After make, it snapshots the dlt-ops runs

@@ -49,8 +49,7 @@ copy): `pipeline/sqlmesh/config.yaml` reads `BULLWHIP_DUCKDB` via `env_var()`;
       verified; the on-page Gantt + ELK DAG layout is not).
 - [ ] Redundancy review (the 24-item list) was applied only to E → F, not to
       a/b/c/d.
-- [ ] Confirm the dlt-ops upstream handle/link for the README `## Built on`
-      row before publicizing.
+- [x] Confirm the dlt-ops upstream handle/link (`https://github.com/earlybirdvc/dlt-ops`) for the README `## Built on` row.
 - [ ] Persistence model (2026-09-18): `pipeline/data/*.parquet` is the durable copy;
       `warehouse.duckdb` is gitignored and rebuilt (restore → idempotent
       re-ingest → model refresh) whenever missing. Verified in scratch and on

@@ -334,7 +334,7 @@ Runtime, Python (`pyproject.toml`):
 | Dependency | By | Role here |
 |---|---|---|
 | **dlt** (`dlt[duckdb]`) | dltHub | Extract + load; the `github_health` source, schema inference, merge loads |
-| **dlt-ops** | [upstream repo — confirm handle/link before publishing] | Project validation, `pipeline run`, runs ledger `_dlt_ops_runs`, schema-drift reconcile, backfill |
+| **dlt-ops** | [Earlybird](https://github.com/earlybirdvc/dlt-ops) | Project validation, `pipeline run`, runs ledger `_dlt_ops_runs`, schema-drift reconcile, backfill |
 | **SQLMesh** (`sqlmesh[duckdb]`) | Tobiko Data | Transform models, intervals, audits, `plan`/`run` |
 | **DuckDB** | DuckDB Foundation / DuckDB Labs | The single warehouse file both tools share |
 | Optional extras | | `dlt[postgres]`, `dlt[bigquery]` + `google-cloud-bigquery`, `dlt[clickhouse]` + `clickhouse-connect` |
