@@ -1,0 +1,42 @@
+# ci.yml — run the test suite and uvx packaging smoke check on PRs and main.
+
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install MCP dependencies
+        run: npm install --prefix mcp
+
+      - name: Run test suite, makefile checks, and MCP tests
+        run: uv run --no-project --python 3.12 --with '.[dev]' bash tests/run.sh
+
+      - name: Run uvx packaging smoke test
+        run: BULLWHIP_TEST_UVX=1 uv run --no-project --python 3.12 --with '.[dev]' python -m pytest tests/test_uvx_cli.py -q
