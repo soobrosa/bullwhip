@@ -73,7 +73,7 @@ def parse_make_dag(makefile_dir: str = ".") -> dict[str, Target]:
                 not_a_target = False
                 current_target = None
                 continue
-            name = m.group(1)
+            name = m.group(1).rstrip("/") or "/"
             # Skip make's special targets and suffix rules, not relative
             # file targets such as ../../warehouse.duckdb.
             if name.startswith(".") and "/" not in name:
@@ -81,7 +81,12 @@ def parse_make_dag(makefile_dir: str = ".") -> dict[str, Target]:
                 continue
             # "|" separates order-only prerequisites; they still gate the
             # target, so keep them as deps but drop the separator itself.
-            deps = [d for d in m.group(2).split() if d and d != "|"]
+            # Strip trailing slashes so GNU Make 3.81 and 4.3+ match.
+            deps = [
+                (d.rstrip("/") or "/")
+                for d in m.group(2).split()
+                if d and d != "|"
+            ]
             if name not in targets:
                 targets[name] = Target(name=name)
             # Double-colon rules list the same target several times; merge.
@@ -136,7 +141,8 @@ def parse_timing_env(log_dir: str) -> dict[str, float]:
                             start = datetime.fromisoformat(begin["started_at"])
                             end = datetime.fromisoformat(rec["finished_at"])
                             dur = (end - start).total_seconds()
-                            target = rec.get("target", "")
+                            raw_target = rec.get("target", "")
+                            target = raw_target.rstrip("/") or raw_target
                             per_night[target] += dur
                         except (KeyError, ValueError):
                             pass
