@@ -73,6 +73,7 @@ cron (every 30 min, 00:00–06:00)
 ## Key files
 
 - `pipeline/lib/run_workflow.sh` — cron entry point, retry loop, status.json heartbeat, logs/index.json night index
+- `.github/workflows/ci.yml` — PR and main-branch CI: tests/run.sh (pytest, makefile checks, MCP tests) + uvx packaging smoke test
 - `.github/workflows/nightly.yml` — GitHub Actions as the cron: daily 03:00 UTC, state in actions/cache, secrets via env, dashboards to GitHub Pages
 - `web/build_site.sh` — assembles web/ + a project's logs/ into a static site (what the Action publishes)
 - `pipeline/lib/boilerplate.mk` — make boilerplate, dated targets, tracking shell
