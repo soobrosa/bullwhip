@@ -90,9 +90,6 @@ This runs the full chain (about 7 seconds on fixture data):
 Every recipe command goes through `pipeline/lib/tracking_shell.py`, so you also get
 `logs/<date>/timing_env.log` and one log file per target.
 
-To run it again from scratch: `make nuke` drops the markers, the warehouse and
-the dlt pipeline state.
-
 ## Step 4: See the results
 
 ```bash
@@ -110,6 +107,9 @@ Output on fixture data:
 `bus` is the number of contributors needed to cover 50% of contributions. The
 fixture gives every repo one dominant contributor, hence `bus= 1` across the
 board; against the real API (Step 5) the numbers differ per repo.
+
+To reset and run again from scratch: `make nuke` drops the markers, the
+warehouse, and dlt's local pipeline state.
 
 ## Step 5: Run the pipeline (real GitHub data)
 
@@ -217,9 +217,10 @@ project's `logs/`); run it locally to see exactly what gets published.
 
 `mcp/` contains a TypeScript stdio MCP server with six read-only tools
 (`night_status`, `night_stats`, `list_targets`, `night_summary`, `get_target_log`,
-`explain_critical_path`) that read the same artifacts as the dashboards. It
-defaults to `pipeline/examples/github-health` (or set `BULLWHIP_PROJECT_DIR`
-to point at another project).
+`explain_critical_path`) that read the same artifacts as the dashboards. Build it
+first (`cd mcp && npm install && npm run build`); it defaults to
+`pipeline/examples/github-health` (or set `BULLWHIP_PROJECT_DIR` to point at
+another project).
 
 `night_status` mirrors `logs/<date>/status.json` and adds heartbeat age and
 liveness. `night_stats` mirrors `logs/<date>/ledger.json`. `night_summary`
@@ -301,5 +302,5 @@ Three things make can't express, adopted at the make layer:
   for a different `snapshot_date`
 - Add Slack notifications: set `BULLWHIP_NOTIFY=slack` and `SLACK_WEBHOOK_URL`
 - Browse the dashboards: `python -m http.server 8765 -d .` → `http://localhost:8765/web/`
-- Build the MCP server: `cd mcp && npm install && npm run build`
-- Run the test suite: `python -m pytest tests/ -v`
+- Build and test the MCP server: `cd mcp && npm install && npm test`
+- Run the full test suite: `uv run --no-project --python 3.12 --with '.[dev]' bash tests/run.sh`

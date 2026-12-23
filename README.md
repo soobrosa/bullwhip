@@ -1,5 +1,8 @@
 # bullwhip: standalone batch pipeline CLI
 
+> Nightly batch data pipelines built from cron, GNU Make, dlt-ops, and SQLMesh
+> — where task success is not data success.
+
 Read live daily GitHub Trending results as JSON or run the offline demo
 with `uvx`. No manual clone, PyPI release, or credentials required.
 
@@ -125,8 +128,8 @@ cron (every 30 min, 00:00–06:00)
 ### 1. Install dependencies
 
 ```bash
-pip install -e ".[dev]"          # Python: dlt, dlt-ops, SQLMesh, DuckDB
-cd mcp && npm install            # MCP server: @modelcontextprotocol/sdk
+pip install -e ".[dev]"                # Python: dlt, dlt-ops, SQLMesh, DuckDB
+cd mcp && npm install && npm run build  # MCP server: @modelcontextprotocol/sdk
 # The dashboards in web/ are plain HTML + vanilla JS — nothing to install or build.
 ```
 
@@ -155,9 +158,10 @@ bash pipeline/lib/run_workflow.sh
 # */30 0-5 * * * bash /path/to/project/pipeline/lib/run_workflow.sh
 
 # Or let GitHub Actions be the cron: .github/workflows/nightly.yml runs the
-# same script at 03:00 UTC daily, keeps warehouse + dlt state + logs in the
-# Actions cache, and publishes web/ + logs/ to GitHub Pages when Pages is
-# enabled (Settings → Pages → Source: GitHub Actions).  Push and it runs.
+# same script at 03:00 UTC daily, keeps dlt state + logs in the Actions cache
+# (rebuilding warehouse.duckdb from pipeline/data/*.parquet), and publishes
+# web/ + logs/ to GitHub Pages when Pages is enabled (Settings → Pages →
+# Source: GitHub Actions).  Push and it runs.
 ```
 
 ### 4. Watch
@@ -212,34 +216,37 @@ for GitHub Pages). Real screenshots from genuine runs are in `docs/visuals/`.
 }
 ```
 
+Defaults to `pipeline/examples/github-health` (set `BULLWHIP_PROJECT_DIR` to point
+at another project).
+
 ## The components
 
-### pipeline/lib/ — the scheduler skeleton
+### Scheduler skeleton (`pipeline/lib/`)
 
 - **`run_workflow.sh`** — cron entry point. Single-flight, bounded attempts (default 23), attempt logs, `status.json` heartbeat.
 - **`boilerplate.mk`** — included by user Makefiles. Dated targets, the tracking shell, extensible `scaffold`/`nuke`/`cleanup`/`backup` targets.
 - **`tracking_shell.py`** — vendored, self-contained. Wraps every make recipe: tees output to per-target logs, writes BEGIN/END JSON to `timing_env.log`. No external dependencies.
 
-### pipeline/lib/ — the workers
+### Workers (`pipeline/lib/`)
 
 - **`run_pipeline.py`** — thin dlt wrapper CLI, kept as a fallback for simple cases. The primary EL path is `dlt-ops pipeline run`.
 - **`connections.py`** — connector registry. DuckDB, MotherDuck, BigQuery, ClickHouse. One config file per connector, same `export KEY="VAL"` convention.
 - **`dlt_ops_fallback.py`** — escape hatch only. If `dlt-ops` ever breaks, swap `dlt-ops pipeline run` for this in the makefile. Deliberately incomplete — the full feature set is why we depend on `dlt-ops`.
 - **`warehouse_parquet.py`** — export/restore. `export` writes the dataset's raw tables to `pipeline/data/*.parquet` (the durable copy, run nightly as `backup`); `restore` rebuilds the ephemeral warehouse from them when the file is missing.
 
-### pipeline/lib/ — the Mara organs
+### Mara organs (`pipeline/lib/`)
 
 - **`critical_path.py`** — parses the make DAG (`make -pnr`), reads historical durations from `timing_env.log` (summed per target per night), computes longest-downstream-path per target, emits `dag.json` (shared with the UI) and `.WAIT` waves (requires gmake >= 4.4).
 - **`fingerprint.py`** — SHA-256 over (recipe + content deps). Stored beside each dated marker. A boilerplate helper refreshes the marker and exits 0 when unchanged. Fixes the silent failure where re-running with edited logic no-ops against yesterday's marker.
 - **`run_ledger.py`** — the outcome record. After make finishes, snapshots `dlt-ops pipeline status --json` (runs, records extracted/loaded, errors) and DuckDB row counts into `logs/<date>/ledger.json`. Answers "did the data arrive", not just "did make exit 0".
 
-### pipeline/sqlmesh/ — the transform layer
+### Transform layer (`pipeline/sqlmesh/`)
 
 - **`config.yaml`** — one gateway per connector, reusing config files for credentials. The nightly recipe runs `plan --no-prompts --auto-apply` (bootstrap, no-op when unchanged) followed by `run` (evaluate completed intervals).
 - **`models/`** — SQL models with audits. Replace the old ERB SQL templates.
 - **`macros/`** — Python macros, replacing the old `post_process` Ruby blocks.
 
-### web/ — the dashboards
+### Dashboards (`web/`)
 
 Plain HTML + vanilla JS modules, no build step, no dependencies (option B pulls
 Observable Plot + elkjs from the CDN). All six consume `web/shared.js`, which
@@ -251,7 +258,7 @@ matched to make targets, and the critical chain from `dag.json`.
 - **Archive mode** — pass `?date=<past night>` to inspect history.
 - The original Flask UI's Gantt and log-debugging views survive as option A.
 
-### mcp/ — the MCP server
+### MCP server (`mcp/`)
 
 TypeScript, stdio transport. Six read-only tools:
 
@@ -271,7 +278,7 @@ The status and stats surfaces have direct parity:
 | `logs/<date>/status.json` | `night_status(date?)` (same fields, plus derived heartbeat age and liveness) |
 | `logs/<date>/ledger.json` | `night_stats(date?)` (same runs, record counts, table counts, and errors) |
 
-### pipeline/lib/ — notifications
+### Notifications (`pipeline/lib/`)
 
 - **`notify_slack.py`** — v0 failure ping (stdlib webhook, zero deps) + v1 morning digest with per-target duration vs. historical average. The webhook URL is the credential: locally set `SLACK_WEBHOOK_URL` in `config/bullwhip.sh`; on GitHub Actions it comes from the `SLACK_WEBHOOK_URL` secret (already wired in `nightly.yml`, a silent no-op until the secret exists).
 
@@ -304,6 +311,10 @@ Three ways to schedule the night; the container image builds itself.
 | GitHub Actions (`.github/workflows/nightly.yml`) | primary, verified locally | just push; optionally the `SLACK_WEBHOOK_URL` secret |
 | Host cron | works as documented | a crontab line |
 | Kubernetes CronJob (`config/k8s/cronjob.yaml`) | written, not applied | an image in a registry |
+
+`.github/workflows/ci.yml` runs `tests/run.sh` (pytest, makefile checks, and
+MCP tests) plus `tests/test_uvx_cli.py` on every pull request and push to `main`
+(`main` requires a pull request with a passing `test` check before merging).
 
 `.github/workflows/docker.yml` runs on every push to `main`: it checks whether
 `ghcr.io/<owner>/<repo>:latest` exists and, only when missing, builds and
@@ -376,9 +387,9 @@ For usage, see the [LLM-readable guide](llms.txt) or the
 ## Testing
 
 ```bash
-python -m pytest tests/ -v    # unit tests
-bash tests/run.sh             # full test suite + makefile hygiene
-BULLWHIP_TEST_UVX=1 python -m pytest tests/test_uvx_cli.py -v  # package smoke test
+uv run --no-project --python 3.12 --with '.[dev]' bash tests/run.sh                          # unit tests + makefile checks + MCP tests
+BULLWHIP_TEST_UVX=1 uv run --no-project --python 3.12 --with '.[dev]' python -m pytest tests/test_uvx_cli.py -q  # uvx packaging smoke test
+npm test --prefix mcp                                                                        # MCP build + stdio tests only
 ```
 
 ## License

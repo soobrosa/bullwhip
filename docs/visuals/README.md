@@ -24,9 +24,10 @@ unless noted). No image below was hand-drawn, AI-generated, or edited.
 | `f-failure.png` | F — E trimmed | 2026-09-07 | Outlined ingest bar labelled `1.00s exit 1`, the only exit code on the page |
 | `f-flow-failure.png` | F — log debugging | 2026-09-07 | Two visible blocks (validate, ingest; reconcile/sqlmesh never ran, intermediate/ and backup folded away); ingest's log open |
 
-Known gap: `b-success.png` / `b-failure.png` show B's chrome only. B's chart
-libraries fail to load (wrong ESM import), so its Gantt and DAG sections are
-empty in those shots. Left as-is until B is fixed.
+Known gap: `b-success.png` and `b-failure.png` show B's chrome only—they were
+captured before `web/b.html`'s CDN ESM imports were updated, so their Gantt and
+DAG sections are empty. Left as-is until `web/b.html` is visually verified and
+recaptured.
 
 The raw artifacts backing these are in `pipeline/examples/github-health/logs/<date>/`.
 Reproduce any shot:
