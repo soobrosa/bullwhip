@@ -66,7 +66,7 @@ cron (every 30 min, 00:00–06:00)
 - `bullwhip/` — the packaged Python CLI (`demo`, `inspect`, `daily`)
 - `pipeline/` — the pipeline runtime: `lib/` (make boilerplate, trackers, ledgers), `sqlmesh/` (models), `data/` (durable Parquet), `examples/`
 - `github_health/`, `people_ingest/` — dlt sources; root-level by requirement (dlt-ops discovers sources only in immediate subdirectories of the `.dlt/config.toml` directory)
-- `web/` — dashboards + `build_site.sh`; `mcp/` — read-only MCP server
+- `web/` — dashboards + `build_site.sh`; `mcp/` — MCP server (read-only by default, opt-in write tools)
 - `config/` — connector/env config samples, `demo.dlt.toml`, `k8s/cronjob.yaml`
 - `docs/`, `tests/`
 
@@ -91,7 +91,7 @@ cron (every 30 min, 00:00–06:00)
 - `pipeline/sqlmesh/models/` — SQL models with audits
 - `pipeline/sqlmesh/macros/` — Python macros
 - `web/` — static dashboards (plain HTML + vanilla JS, no build step, relative paths so they work from any static host; six views over one night's artifacts)
-- `mcp/` — TypeScript MCP server (6 read-only tools, stdio transport)
+- `mcp/` — TypeScript MCP server (6 read-only tools + opt-in write tools run_target/reset_marker, stdio transport)
 - `pipeline/examples/github-health/` — primary example: GitHub trending-repo health tracker
 - `pipeline/examples/incremental_load/` — minimal example: people table ingest + transform
 
@@ -107,7 +107,7 @@ cron (every 30 min, 00:00–06:00)
 | EL ops (validate, gates, ledger, checkpoints, drift) | dlt-ops |
 | Metaprogramming | SQLMesh macros + Python models |
 | Priority + content sensitivity at the make layer | critical_path.py + fingerprint.py |
-| Observability / notification / agent access | UI, Slack, MCP (read-only projections) |
+| Observability / notification / agent access | UI, Slack, MCP (read-only projections; MCP write tools opt-in) |
 
 ## The three ledgers
 
@@ -121,7 +121,7 @@ cron (every 30 min, 00:00–06:00)
 
 - HTML (live + archive): six dashboards (Flask-port Gantt, Plot+ELK DAG, outcome ledger, monochrome vitals, plus two monochrome reductions) served from web/
 - Slack: failure ping (v0) + morning digest (v1)
-- MCP (stdio): night_status, night_stats, list_targets, night_summary, get_target_log, explain_critical_path
+- MCP (stdio): night_status, night_stats, list_targets, night_summary, get_target_log, explain_critical_path; opt-in write tools run_target, reset_marker (BULLWHIP_MCP_WRITE=1, BULLWHIP_MCP_ALLOW_TARGETS, never nuke)
 
 ## Run from a source checkout
 

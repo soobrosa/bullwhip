@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -299,6 +299,134 @@ test("MCP stdio server uses cwd when it holds logs/ and falls back cleanly from 
     );
     const outsideStatus = JSON.parse(outsideRes.get(1).result.content[0].text);
     assert.match(outsideStatus.error, /No status\.json found/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function addWriteFixture(root, date) {
+  writeFileSync(
+    join(root, "makefile"),
+    "hello:\n\t@echo hello-from-make\nfail:\n\t@echo boom >&2; exit 3\n",
+  );
+  const markerDir = join(root, "intermediate", date);
+  mkdirSync(markerDir, { recursive: true });
+  for (const name of ["ingest", "sqlmesh"]) {
+    writeFileSync(join(markerDir, `${name}.done`), "");
+  }
+  writeFileSync(join(root, "backup"), "");
+  writeFileSync(join(root, "backup.fingerprint"), "{}");
+  return { markerDir };
+}
+
+test("MCP write tools are off by default", async () => {
+  const { root, date } = createFixtureProject();
+  try {
+    const res = await callMcp(
+      [
+        { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_target", arguments: { target: "imports" } } },
+        { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "reset_marker", arguments: { target: "imports", date } } },
+      ],
+      { cwd: tmpdir(), env: { BULLWHIP_PROJECT_DIR: root } },
+    );
+
+    const toolNames = res.get(1).result.tools.map((t) => t.name);
+    assert.equal(toolNames.length, 6);
+    assert.ok(!toolNames.includes("run_target"));
+    assert.ok(!toolNames.includes("reset_marker"));
+
+    const run = JSON.parse(res.get(2).result.content[0].text);
+    assert.match(run.error, /Write tools are disabled/);
+    const reset = JSON.parse(res.get(3).result.content[0].text);
+    assert.match(reset.error, /Write tools are disabled/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MCP write tools enforce the allowlist, never run nuke, and reset markers", async () => {
+  const { root, date } = createFixtureProject();
+  addWriteFixture(root, date);
+  const env = {
+    BULLWHIP_PROJECT_DIR: root,
+    BULLWHIP_MCP_WRITE: "1",
+    BULLWHIP_MCP_ALLOW_TARGETS: "hello,fail,ingest,sqlmesh,backup,nuke",
+  };
+  try {
+    const markerDir = join(root, "intermediate", date);
+    const res = await callMcp(
+      [
+        { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_target", arguments: { target: "hello" } } },
+        { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "run_target", arguments: { target: "fail" } } },
+        { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "run_target", arguments: { target: "other" } } },
+        { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "run_target", arguments: { target: "nuke" } } },
+        { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "reset_marker", arguments: { target: "ingest", date } } },
+        { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "reset_marker", arguments: { target: `intermediate/${date}/sqlmesh.done` } } },
+        { jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "reset_marker", arguments: { target: "backup", date } } },
+        { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "reset_marker", arguments: { target: "ingest", date } } },
+      ],
+      { cwd: tmpdir(), env },
+    );
+
+    const toolNames = res.get(1).result.tools.map((t) => t.name);
+    assert.ok(toolNames.includes("run_target"));
+    assert.ok(toolNames.includes("reset_marker"));
+    assert.equal(toolNames.length, 8);
+
+    const ok = JSON.parse(res.get(2).result.content[0].text);
+    assert.equal(ok.exit_code, 0);
+    assert.match(ok.output_tail, /hello-from-make/);
+
+    const failed = JSON.parse(res.get(3).result.content[0].text);
+    assert.notEqual(failed.exit_code, 0);
+    assert.match(failed.output_tail, /boom/);
+
+    const denied = JSON.parse(res.get(4).result.content[0].text);
+    assert.match(denied.error, /not allowlisted/);
+
+    const nuke = JSON.parse(res.get(5).result.content[0].text);
+    assert.match(nuke.error, /nuke/);
+
+    const resetShort = JSON.parse(res.get(6).result.content[0].text);
+    assert.deepEqual(resetShort.removed, [`intermediate/${date}/ingest.done`]);
+    assert.ok(!existsSync(join(markerDir, "ingest.done")));
+
+    const resetPath = JSON.parse(res.get(7).result.content[0].text);
+    assert.deepEqual(resetPath.removed, [`intermediate/${date}/sqlmesh.done`]);
+    assert.ok(!existsSync(join(markerDir, "sqlmesh.done")));
+
+    const resetBackup = JSON.parse(res.get(8).result.content[0].text);
+    assert.deepEqual(resetBackup.removed.sort(), ["backup", "backup.fingerprint"]);
+    assert.ok(!existsSync(join(root, "backup")));
+    assert.ok(!existsSync(join(root, "backup.fingerprint")));
+
+    const missing = JSON.parse(res.get(9).result.content[0].text);
+    assert.match(missing.error, /No marker found/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MCP run_target refuses while the night is locked", async () => {
+  const { root, date } = createFixtureProject();
+  addWriteFixture(root, date);
+  writeFileSync(join(root, "locked"), "");
+  try {
+    const res = await callMcp(
+      [{ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "run_target", arguments: { target: "hello" } } }],
+      {
+        cwd: tmpdir(),
+        env: {
+          BULLWHIP_PROJECT_DIR: root,
+          BULLWHIP_MCP_WRITE: "1",
+          BULLWHIP_MCP_ALLOW_TARGETS: "hello",
+        },
+      },
+    );
+    const locked = JSON.parse(res.get(1).result.content[0].text);
+    assert.match(locked.error, /locked/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

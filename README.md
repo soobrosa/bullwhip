@@ -219,6 +219,12 @@ for GitHub Pages). Real screenshots from genuine runs are in `docs/visuals/`.
 Defaults to `pipeline/examples/github-health` (set `BULLWHIP_PROJECT_DIR` to point
 at another project).
 
+Write tools are off by default. Set `BULLWHIP_MCP_WRITE=1` and
+`BULLWHIP_MCP_ALLOW_TARGETS=imports,backup` to expose `run_target` (runs one
+allowlisted `make` target) and `reset_marker` (deletes that target's dated
+marker / fingerprint so make re-runs it). `nuke` is never allowed, and
+`run_target` refuses while the project is locked.
+
 ## The components
 
 ### Scheduler skeleton (`pipeline/lib/`)
@@ -260,7 +266,8 @@ matched to make targets, and the critical chain from `dag.json`.
 
 ### MCP server (`mcp/`)
 
-TypeScript, stdio transport. Six read-only tools:
+TypeScript, stdio transport. Six read-only tools, plus two opt-in write tools
+(`run_target`, `reset_marker`, see Agent access above):
 
 | Tool | What it answers |
 |---|---|
@@ -290,7 +297,7 @@ The status and stats surfaces have direct parity:
 | dlt-ops state | Which source window is loaded + runs ledger | destination `_dlt_loads`/`_dlt_state`/`_dlt_ops_runs` |
 | SQLMesh state | Which transform intervals are complete | warehouse `.sqlmesh/` |
 
-None subsumes another. The UI, Slack, and MCP are read-only projections of these ledgers — they never store new state.
+None subsumes another. The UI and Slack are read-only projections of these ledgers. MCP is read-only by default; its opt-in write tools act through the same make markers and never add a state store.
 
 ## Docker
 
