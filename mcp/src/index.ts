@@ -14,6 +14,7 @@
  *   explain_critical_path(date?) — why the night is ordered the way it is
  *
  * Write tools (run_target, reset_marker) are default-off, allowlisted, never nuke.
+ * Enable them with BULLWHIP_MCP_WRITE=1 and BULLWHIP_MCP_ALLOW_TARGETS=target1,target2.
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -22,9 +23,11 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { readFileSync, existsSync, readdirSync, statSync } from "fs";
-import { dirname, join, resolve } from "path";
+import { execFile } from "child_process";
+import { readFileSync, existsSync, readdirSync, rmSync, statSync } from "fs";
+import { dirname, join, resolve, sep } from "path";
 import { fileURLToPath } from "url";
+import { promisify } from "util";
 import {
   parseTimingLog,
   reduceToTargets,
@@ -88,6 +91,212 @@ function readTextFile(path: string): string | null {
   if (!existsSync(path)) return null;
   return readFileSync(path, "utf-8");
 }
+
+// --- Write tools (opt-in) ---
+//
+// Disabled unless BULLWHIP_MCP_WRITE=1 and BULLWHIP_MCP_ALLOW_TARGETS lists the
+// targets the agent may touch.  A dated marker path and its short name share
+// one allowlist entry: intermediate/<date>/sqlmesh.done == sqlmesh.
+
+const execFileAsync = promisify(execFile);
+
+const WRITE_ENABLED = /^(1|true|yes)$/i.test((process.env.BULLWHIP_MCP_WRITE || "").trim());
+const WRITE_TIMEOUT_MS = (() => {
+  const seconds = Number(process.env.BULLWHIP_MCP_WRITE_TIMEOUT_SECONDS);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 15 * 60 * 1000;
+})();
+const WRITE_ALLOWLIST = new Set(
+  (process.env.BULLWHIP_MCP_ALLOW_TARGETS || "")
+    .split(",")
+    .map((entry) => canonicalTargetName(entry))
+    .filter((entry) => entry.length > 0)
+);
+
+function canonicalTargetName(target: string): string {
+  const trimmed = target.trim().replace(/^\.\//, "");
+  const marker = trimmed.match(/^intermediate\/\d{4}-\d{2}-\d{2}\/([A-Za-z0-9_.-]+)\.done$/);
+  if (marker) return marker[1];
+  return trimmed.replace(/\.done$/, "");
+}
+
+type TargetCheck =
+  | { ok: true; raw: string; canonical: string }
+  | { ok: false; error: string };
+
+function checkWriteTarget(target: unknown): TargetCheck {
+  if (typeof target !== "string" || !target.trim()) {
+    return { ok: false, error: "Missing target." };
+  }
+  const raw = target.trim();
+  if (raw.includes("..") || !/^[A-Za-z0-9_./-]+$/.test(raw)) {
+    return { ok: false, error: `Invalid target '${raw}'.` };
+  }
+  const canonical = canonicalTargetName(raw);
+  if (!canonical || !/^[A-Za-z0-9_.-]+$/.test(canonical)) {
+    return { ok: false, error: `Invalid target '${raw}'.` };
+  }
+  if (/nuke/i.test(canonical)) {
+    return { ok: false, error: "Refusing: 'nuke' is never exposed through MCP." };
+  }
+  if (!WRITE_ALLOWLIST.has(canonical)) {
+    return {
+      ok: false,
+      error: `Target '${raw}' is not allowlisted. Add '${canonical}' to BULLWHIP_MCP_ALLOW_TARGETS.`,
+    };
+  }
+  return { ok: true, raw, canonical };
+}
+
+function writeDisabledError(): string {
+  return JSON.stringify({
+    error:
+      "Write tools are disabled. Set BULLWHIP_MCP_WRITE=1 and BULLWHIP_MCP_ALLOW_TARGETS=target1,target2 to enable them.",
+  });
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function tailOutput(text: string, maxLines = 80, maxChars = 8000): string {
+  const trimmed = text.replace(/\s+$/, "");
+  if (!trimmed) return "";
+  let out = trimmed.split("\n").slice(-maxLines).join("\n");
+  if (out.length > maxChars) out = out.slice(-maxChars);
+  return out;
+}
+
+async function runTarget(target: unknown, date?: string): Promise<string> {
+  if (!WRITE_ENABLED) return writeDisabledError();
+  const check = checkWriteTarget(target);
+  if (!check.ok) return JSON.stringify({ error: check.error });
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return JSON.stringify({ error: `Invalid date '${date}': expected YYYY-MM-DD.` });
+  }
+  if (existsSync(join(PROJECT_ROOT, "locked"))) {
+    return JSON.stringify({
+      error: "Refusing to run: the project is locked by an in-progress night.",
+    });
+  }
+
+  const effectiveDate = date || todayStr();
+  const startedAt = Date.now();
+  try {
+    const { stdout, stderr } = await execFileAsync("make", [check.raw], {
+      cwd: PROJECT_ROOT,
+      env: { ...process.env, TODAY: effectiveDate },
+      timeout: WRITE_TIMEOUT_MS,
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    return JSON.stringify({
+      target: check.raw,
+      date: effectiveDate,
+      exit_code: 0,
+      duration_seconds: round1((Date.now() - startedAt) / 1000),
+      output_tail: tailOutput(`${stdout}\n${stderr}`),
+    });
+  } catch (err) {
+    const e = err as {
+      code?: number | string | null;
+      stdout?: string;
+      stderr?: string;
+      signal?: string;
+      killed?: boolean;
+      message?: string;
+    };
+    return JSON.stringify({
+      target: check.raw,
+      date: effectiveDate,
+      exit_code: typeof e.code === "number" ? e.code : -1,
+      duration_seconds: round1((Date.now() - startedAt) / 1000),
+      timed_out: Boolean(e.killed && e.signal === "SIGTERM"),
+      error: e.message,
+      output_tail: tailOutput(`${e.stdout || ""}\n${e.stderr || ""}`),
+    });
+  }
+}
+
+async function resetMarker(target: unknown, date?: string): Promise<string> {
+  if (!WRITE_ENABLED) return writeDisabledError();
+  const check = checkWriteTarget(target);
+  if (!check.ok) return JSON.stringify({ error: check.error });
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return JSON.stringify({ error: `Invalid date '${date}': expected YYYY-MM-DD.` });
+  }
+
+  // A dated marker path carries its own date; a short name uses the requested
+  // date (or today).
+  const pathDate = check.raw.match(/^intermediate\/(\d{4}-\d{2}-\d{2})\//)?.[1];
+  const effectiveDate = pathDate || date || todayStr();
+  const root = resolve(PROJECT_ROOT);
+  const marker = join(root, "intermediate", effectiveDate, `${check.canonical}.done`);
+  const candidates = new Set<string>([marker, `${marker}.fingerprint`]);
+
+  if (!pathDate) {
+    // Fingerprint-gated targets (e.g. backup) keep their marker and hash in
+    // the project root; only treat that pair as a marker when the fingerprint
+    // exists, so an allowlisted name that happens to match a source file is
+    // never deleted.
+    const rootMarker = join(root, check.canonical);
+    const rootFingerprint = `${rootMarker}.fingerprint`;
+    if (existsSync(rootFingerprint)) {
+      candidates.add(rootFingerprint);
+      candidates.add(rootMarker);
+    }
+  }
+
+  const removed: string[] = [];
+  for (const candidate of candidates) {
+    const resolved = resolve(candidate);
+    if (!resolved.startsWith(root + sep)) continue;
+    if (!existsSync(resolved) || !statSync(resolved).isFile()) continue;
+    rmSync(resolved);
+    removed.push(resolved.slice(root.length + 1));
+  }
+
+  if (removed.length === 0) {
+    return JSON.stringify({
+      error: `No marker found for '${check.raw}' on ${effectiveDate}.`,
+      searched: [...candidates].map((c) => resolve(c).slice(root.length + 1)),
+    });
+  }
+  return JSON.stringify({
+    target: check.raw,
+    date: effectiveDate,
+    removed,
+  });
+}
+
+const writeToolDefinitions = [
+  {
+    name: "run_target",
+    description:
+      "Run one allowlisted make target in the project (e.g. 'imports' or 'intermediate/<date>/sqlmesh.done'). " +
+      "Requires BULLWHIP_MCP_WRITE=1 and BULLWHIP_MCP_ALLOW_TARGETS; refuses while the night is locked; never nuke.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "Make target or dated marker path to run." },
+        date: { type: "string", description: "Date (YYYY-MM-DD) exported as TODAY. Defaults to today." },
+      },
+      required: ["target"],
+    },
+  },
+  {
+    name: "reset_marker",
+    description:
+      "Delete the dated marker (and fingerprint, if any) for one allowlisted target so make re-runs it. " +
+      "Requires BULLWHIP_MCP_WRITE=1 and BULLWHIP_MCP_ALLOW_TARGETS; never nuke.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "Target name (e.g. 'sqlmesh', 'backup') or dated marker path." },
+        date: { type: "string", description: "Date (YYYY-MM-DD). Defaults to today for short names." },
+      },
+      required: ["target"],
+    },
+  },
+];
 
 // --- Tool implementations ---
 
@@ -329,6 +538,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         },
       },
     },
+    ...(WRITE_ENABLED ? writeToolDefinitions : []),
   ],
 }));
 
@@ -361,6 +571,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         break;
       case "explain_critical_path":
         result = explainCriticalPath(date);
+        break;
+      case "run_target":
+        result = await runTarget((args as any)?.target, date);
+        break;
+      case "reset_marker":
+        result = await resetMarker((args as any)?.target, date);
         break;
       default:
         result = JSON.stringify({ error: `Unknown tool: ${name}` });

@@ -22,8 +22,10 @@ Order of support, and what each needs:
          — scheduled runs green daily since 2026-11-16; dashboard deploy
          went live 2026-11-20 once Pages was enabled (first deploy was a
          manual dispatch; https://soobrosa.info/bullwhip/)
-   - [ ] After night 2, confirm `star_growth` gained a second row per repo
-         (the merge path, fixed 2026-09-17)
+   - [x] After night 2, confirm `star_growth` gained a second row per repo
+         (the merge path, fixed 2026-09-17). Confirmed 2026-12-26 in
+         warehouse.duckdb: 24 rows across 6 repos, every repo has >= 2
+         (three with 2, three with 6), snapshots 2026-09-09 to 2026-12-12.
 2. **Host cron** — the original; `bash pipeline/lib/run_workflow.sh` in a crontab.
    Works as documented.
 3. **Kubernetes CronJob** (`config/k8s/cronjob.yaml`) — PVC for warehouse +
@@ -57,5 +59,6 @@ copy): `pipeline/sqlmesh/config.yaml` reads `BULLWHIP_DUCKDB` via `env_var()`;
       warehouse file (would mask a broken restore); dlt state + past nights'
       logs are cached, so `actions/cache` eviction after 7 idle days means a
       cold dlt state and a restarted ledger history.
-- [ ] `star_growth` deltas stay null until several nights of snapshots exist.
+- [x] `star_growth` deltas stay null until several nights of snapshots exist.
+      Resolved 2026-12-26: `daily_delta` is non-null for all 24 rows.
 - [ ] Fixture data gives every repo `bus = 1`; only the real API differentiates.
